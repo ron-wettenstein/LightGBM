@@ -2529,16 +2529,37 @@ def test_interactions_numerically_stable_in_deep_trees(depth, rng_fixed_seed):
     assert_interactions_sum_to_contribs(gbm, X_test)
 
 
-def test_interactions_multiclass_and_sparse():
+def test_interactions_multiclass():
     X, y = load_digits(n_class=3, return_X_y=True)
     gbm = lgb.train({"objective": "multiclass", "num_class": 3, "verbose": -1}, lgb.Dataset(X, y), num_boost_round=5)
+    assert gbm.predict(X[:20], pred_interactions=True).shape == (20, 3, 65, 65)
+    assert_interactions_sum_to_contribs(gbm, X[:20])
+
+
+@pytest.mark.parametrize("num_class", [1, 3])
+def test_interactions_sparse(num_class):
+    X, y = load_digits(n_class=3, return_X_y=True)
+    objective = "regression" if num_class == 1 else "multiclass"
+    # without min_gain_to_split there are splits where both children predict the same value (gain 3e-14),
+    # and the interactions of their features can be zero
+    params = {"objective": objective, "num_class": num_class, "min_gain_to_split": 1e-3, "verbose": -1}
+    gbm = lgb.train(params, lgb.Dataset(X, y), num_boost_round=5)
     X_test = csr_matrix(X[:20])
-    interactions = gbm.predict(X_test.toarray(), pred_interactions=True)
-    assert interactions.shape == (20, 3, 65, 65)
-    assert_interactions_sum_to_contribs(gbm, X_test.toarray())
-    # sparse input gives the same dense array
-    np_assert_array_equal(gbm.predict(X_test, pred_interactions=True), interactions, strict=True)
-    np_assert_array_equal(gbm.predict(X_test.tocsc(), pred_interactions=True), interactions, strict=True)
+    interactions_dense = gbm.predict(X_test.toarray(), pred_interactions=True)
+    # columns with only zeros belong to pairs of features which never appear together
+    zero_columns = ~interactions_dense.reshape(20, -1).any(axis=0)
+
+    interactions_csr = gbm.predict(X_test, pred_interactions=True)
+    assert isspmatrix_csr(interactions_csr)
+    interactions_csc = gbm.predict(X_test.tocsc(), pred_interactions=True)
+    assert isspmatrix_csc(interactions_csc)
+    for interactions in (interactions_csr, interactions_csc):
+        # one row per sample, which holds the matrices of all classes
+        assert interactions.shape == (20, num_class * 65 * 65)
+        # nothing is stored for these pairs, not even explicit zeros
+        assert interactions[:, zero_columns].nnz == 0
+        interactions = interactions.toarray().reshape(interactions_dense.shape)
+        np.testing.assert_allclose(interactions, interactions_dense, rtol=1e-13, atol=1e-13)
 
 
 def test_sliced_data(rng):

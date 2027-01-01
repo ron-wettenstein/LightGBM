@@ -150,11 +150,18 @@ class Tree {
   * \param output Row-major matrix with num_features + 1 rows and columns. Each off-diagonal entry holds half of the
   *        interaction between its two features, and the diagonal makes each row sum to its feature's SHAP value.
   *        The last entry holds the expected value, and the rest of the last row and column stays zero.
-  *        In a map, the key of entry (i, j) is i * (num_features + 1) + j.
   */
   inline void PredictInteractions(const double* feature_values, int num_features, double* output) const;
-  inline void PredictInteractionsByMap(const std::unordered_map<int, double>& feature_values,
-                                       int num_features, std::unordered_map<int64_t, double>* output) const;
+
+  /*!
+  * \brief PredictInteractions for a sparse record and a sparse output
+  * \param feature_values The record's non-zero feature values
+  * \param num_features Number of features
+  * \param offset Key of the matrix's first entry. The key of entry (i, j) is offset + i * (num_features + 1) + j
+  * \param output Map from the keys to the values
+  */
+  inline void PredictInteractionsByMap(const std::unordered_map<int, double>& feature_values, int num_features,
+                                       int offset, std::unordered_map<int, double>* output) const;
 
   /*! \brief Get Number of leaves*/
   inline int num_leaves() const { return num_leaves_; }
@@ -462,7 +469,7 @@ class Tree {
   void QuadratureTreeSHAPInteractions(const double* feature_values, int num_features, double* phi) const;
 
   void QuadratureTreeSHAPInteractionsByMap(const std::unordered_map<int, double>& feature_values, int num_features,
-                                           std::unordered_map<int64_t, double>* phi) const;
+                                           int offset, std::unordered_map<int, double>* phi) const;
 
   /*! \brief A distinct feature on the root-to-node path of QuadratureTreeSHAP*/
   struct QuadraturePathFeature {
@@ -712,13 +719,13 @@ inline void Tree::PredictInteractions(const double* feature_values, int num_feat
   }
 }
 
-inline void Tree::PredictInteractionsByMap(const std::unordered_map<int, double>& feature_values,
-                                           int num_features, std::unordered_map<int64_t, double>* output) const {
-  const int64_t num_columns = num_features + 1;
-  (*output)[num_columns * num_columns - 1] += ExpectedValue();
+inline void Tree::PredictInteractionsByMap(const std::unordered_map<int, double>& feature_values, int num_features,
+                                           int offset, std::unordered_map<int, double>* output) const {
+  const int num_columns = num_features + 1;
+  (*output)[offset + num_columns * num_columns - 1] += ExpectedValue();
   if (num_leaves_ > 1) {
     CHECK_GE(max_depth_, 0);
-    QuadratureTreeSHAPInteractionsByMap(feature_values, num_features, output);
+    QuadratureTreeSHAPInteractionsByMap(feature_values, num_features, offset, output);
   }
 }
 

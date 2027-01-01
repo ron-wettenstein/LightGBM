@@ -693,6 +693,19 @@ void GBDT::PredictInteractions(const double* features, double* output) const {
   }
 }
 
+void GBDT::PredictInteractionsByMap(const std::unordered_map<int, double>& features,
+                                    std::unordered_map<int, double>* output) const {
+  const int num_features = max_feature_idx_ + 1;
+  const int matrix_size = (num_features + 1) * (num_features + 1);
+  const int end_iteration_for_pred = start_iteration_for_pred_ + num_iteration_for_pred_;
+  for (int i = start_iteration_for_pred_; i < end_iteration_for_pred; ++i) {
+    // predict all the trees for one iteration
+    for (int k = 0; k < num_tree_per_iteration_; ++k) {
+      models_[i * num_tree_per_iteration_ + k]->PredictInteractionsByMap(features, num_features, k * matrix_size, output);
+    }
+  }
+}
+
 void GBDT::GetPredictAt(int data_idx, double* out_result, int64_t* out_len) {
   CHECK(data_idx >= 0 && data_idx <= static_cast<int>(valid_score_updater_.size()));
 

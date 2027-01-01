@@ -582,6 +582,10 @@ class Booster {
     SHARED_LOCK(mutex_);
     // Get the number of trees per iteration (for multiclass scenario we output multiple sparse matrices)
     int num_matrices = boosting_->NumModelPerIteration();
+    if (predict_type == C_API_PREDICT_INTERACTIONS) {
+      // each row of a single matrix holds the flattened matrices of all classes
+      num_matrices = 1;
+    }
     bool is_indptr_int32 = false;
     bool is_data_float32 = false;
     int64_t indptr_size = (nrow + 1) * num_matrices;
@@ -673,11 +677,16 @@ class Booster {
     SHARED_LOCK(mutex_);
     // Get the number of trees per iteration (for multiclass scenario we output multiple sparse matrices)
     int num_matrices = boosting_->NumModelPerIteration();
+    int num_output_cols = ncol + 1;
+    if (predict_type == C_API_PREDICT_INTERACTIONS) {
+      // each row of a single matrix holds the flattened matrices of all classes
+      num_output_cols = static_cast<int>(boosting_->NumPredictOneRow(start_iteration, num_iteration, false, false, true));
+      num_matrices = 1;
+    }
     auto predictor = CreatePredictor(start_iteration, num_iteration, predict_type, ncol, config);
     auto pred_sparse_fun = predictor->GetPredictSparseFunction();
     bool is_col_ptr_int32 = false;
     bool is_data_float32 = false;
-    int num_output_cols = ncol + 1;
     int col_ptr_size = (num_output_cols + 1) * num_matrices;
     if (col_ptr_type == C_API_DTYPE_INT32) {
       *out_col_ptr = new int32_t[col_ptr_size];

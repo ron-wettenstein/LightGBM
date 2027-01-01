@@ -34,7 +34,7 @@ import pandas as pd
 import sklearn.utils.estimator_checks as sklearn_checks
 from dask.array.utils import assert_eq
 from dask.distributed import Client, LocalCluster, default_client, wait
-from scipy.sparse import csc_matrix, csr_matrix
+from scipy.sparse import csc_matrix, csr_matrix, issparse
 from scipy.stats import spearmanr
 from sklearn.datasets import make_blobs, make_regression
 
@@ -1642,7 +1642,11 @@ def test_pred_interactions(task, output, cluster):
         # everything except the number of rows is known before computing
         assert interactions.shape[1:] == expected.shape[1:]
         assert interactions.dtype == expected.dtype
-        np_assert_array_equal(interactions.compute(), expected, strict=True)
+        interactions = interactions.compute()
+        if output.startswith("scipy"):
+            assert issparse(interactions)
+            interactions, expected = interactions.toarray(), expected.toarray()
+        np_assert_array_equal(interactions, expected, strict=True)
 
 
 @pytest.mark.parametrize("output", data_output)

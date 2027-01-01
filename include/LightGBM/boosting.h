@@ -124,8 +124,8 @@ class Boosting {
   */
   virtual void GetPredictAt(int data_idx, double* result, int64_t* out_len) = 0;
 
-  virtual int NumPredictOneRow(int start_iteration, int num_iteration, bool is_pred_leaf, bool is_pred_contrib,
-                               bool is_pred_interactions) const = 0;
+  virtual int64_t NumPredictOneRow(int start_iteration, int num_iteration, bool is_pred_leaf, bool is_pred_contrib,
+                                   bool is_pred_interactions) const = 0;
 
   /*!
   * \brief Prediction for one record, not sigmoid transform
@@ -180,6 +180,14 @@ class Boosting {
   * \param output Prediction result for this record, one matrix per class in the layout of Tree::PredictInteractions
   */
   virtual void PredictInteractions(const double* features, double* output) const = 0;
+
+  /*!
+  * \brief PredictInteractions for a sparse record and a sparse output
+  * \param features The record's non-zero feature values
+  * \param output Map from the index in the output of PredictInteractions to the value. All indices have to fit into an int
+  */
+  virtual void PredictInteractionsByMap(const std::unordered_map<int, double>& features,
+                                        std::unordered_map<int, double>* output) const = 0;
 
   /*!
   * \brief Dump model to json format string

@@ -1124,9 +1124,9 @@ void Tree::QuadratureTreeSHAPInteractions(const double* feature_values, int num_
 }
 
 void Tree::QuadratureTreeSHAPInteractionsByMap(const std::unordered_map<int, double>& feature_values, int num_features,
-                                               std::unordered_map<int64_t, double>* phi) const {
-  const int64_t num_columns = num_features + 1;
-  auto matrix = [phi, num_columns](int i, int j) -> double& { return (*phi)[i * num_columns + j]; };
+                                               int offset, std::unordered_map<int, double>* phi) const {
+  const int num_columns = num_features + 1;
+  auto matrix = [phi, num_columns, offset](int i, int j) -> double& { return (*phi)[offset + i * num_columns + j]; };
   QuadratureTreeSHAPRoot<true>(feature_values, num_features, matrix);
 }
 

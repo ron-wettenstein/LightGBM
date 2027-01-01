@@ -1217,6 +1217,7 @@ class _InnerPredictor:
         result : numpy array, scipy.sparse or list of scipy.sparse
             Prediction result.
             Can be sparse or a list of sparse objects (each element represents predictions for one class) for feature contributions (when ``pred_contrib=True``).
+            For sparse data, SHAP interactions (``pred_interactions=True``) are returned as a sparse matrix with one row per sample.
         """  # noqa: DOC105
         if isinstance(data, Dataset):
             raise TypeError("Cannot use Dataset instance for prediction, please use raw data instead")
@@ -1338,7 +1339,7 @@ class _InnerPredictor:
                 preds = preds.reshape(nrow, -1)
             else:
                 raise ValueError(f"Length of predict result ({preds.size}) cannot be divide nrow ({nrow})")
-        if pred_interactions:
+        if pred_interactions and not is_sparse:
             # one square matrix per row and class
             num_columns = isqrt(preds.shape[1] // self.num_class)
             if self.num_class > 1:
@@ -1464,9 +1465,30 @@ class _InnerPredictor:
                 preds=None,
             )
 
+    def __get_num_sparse_columns(
+        self,
+        *,
+        data_num_columns: int,
+        start_iteration: int,
+        num_iteration: int,
+        predict_type: int,
+    ) -> int:
+        """Get number of columns of a sparse prediction result."""
+        if predict_type == _C_API_PREDICT_INTERACTIONS:
+            # one matrix, where each row holds all interaction values of a sample
+            return self.__get_num_preds(
+                start_iteration=start_iteration,
+                num_iteration=num_iteration,
+                nrow=1,
+                predict_type=predict_type,
+            )
+        # one matrix per class, with an extra column for the expected value
+        return data_num_columns + 1
+
     def __create_sparse_native(
         self,
         cs: Union[scipy.sparse.csc_matrix, scipy.sparse.csr_matrix],
+        num_columns: int,
         out_shape: np.ndarray,
         out_ptr_indptr: "ctypes._Pointer",
         out_ptr_indices: "ctypes._Pointer",
@@ -1491,11 +1513,8 @@ class _InnerPredictor:
         else:
             raise TypeError("Expected float32 or float64 type for data")
         out_indices = _cint32_array_to_numpy(cptr=out_ptr_indices, length=data_indices_len)
-        # break up indptr based on number of rows (note more than one matrix in multiclass case)
-        per_class_indptr_shape = cs.indptr.shape[0]
-        # for CSC there is extra column added
-        if not is_csr:
-            per_class_indptr_shape += 1
+        # break up indptr based on number of rows, or columns for CSC (note more than one matrix in multiclass case)
+        per_class_indptr_shape = (cs.shape[0] if is_csr else num_columns) + 1
         out_indptr_arrays = np.split(out_indptr, out_indptr.shape[0] / per_class_indptr_shape)
         # reformat output into a csr or csc matrix or list of csr or csc matrices
         cs_output_matrices = []
@@ -1505,8 +1524,7 @@ class _InnerPredictor:
             cs_indices = out_indices[offset + cs_indptr[0] : offset + matrix_indptr_len]
             cs_data = out_data[offset + cs_indptr[0] : offset + matrix_indptr_len]
             offset += matrix_indptr_len
-            # same shape as input csr or csc matrix except extra column for expected value
-            cs_shape = [cs.shape[0], cs.shape[1] + 1]
+            cs_shape = [cs.shape[0], num_columns]
             # note: make sure we copy data as it will be deallocated next
             if is_csr:
                 cs_output_matrices.append(scipy.sparse.csr_matrix((cs_data, cs_indices, cs_indptr), cs_shape))
@@ -1583,7 +1601,17 @@ class _InnerPredictor:
         num_iteration: int,
         predict_type: int,
     ) -> Tuple[_LGBM_PredictSparseReturnType, int]:
-        ptr_indptr, type_ptr_indptr, __ = _c_int_array(csr.indptr)
+        num_columns = self.__get_num_sparse_columns(
+            data_num_columns=csr.shape[1],
+            start_iteration=start_iteration,
+            num_iteration=num_iteration,
+            predict_type=predict_type,
+        )
+        indptr = csr.indptr
+        if predict_type == _C_API_PREDICT_INTERACTIONS and csr.shape[0] * num_columns > _MAX_INT32:
+            # the output uses the integer type of the input's indptr, and might have too many values for int32
+            indptr = indptr.astype(np.int64)
+        ptr_indptr, type_ptr_indptr, __ = _c_int_array(indptr)
         ptr_data, type_ptr_data, _ = _c_float_array(csr.data)
         csr_indices = csr.indices.astype(np.int32, copy=False)
         matrix_type = _C_API_MATRIX_TYPE_CSR
@@ -1623,6 +1651,7 @@ class _InnerPredictor:
         )
         matrices = self.__create_sparse_native(
             cs=csr,
+            num_columns=num_columns,
             out_shape=out_shape,
             out_ptr_indptr=out_ptr_indptr,
             out_ptr_indices=out_ptr_indices,
@@ -1642,7 +1671,7 @@ class _InnerPredictor:
         predict_type: int,
     ) -> Tuple[_LGBM_PredictSparseReturnType, int]:
         """Predict for a CSR data."""
-        if predict_type == _C_API_PREDICT_CONTRIB:
+        if predict_type in (_C_API_PREDICT_CONTRIB, _C_API_PREDICT_INTERACTIONS):
             return self.__inner_predict_csr_sparse(
                 csr=csr,
                 start_iteration=start_iteration,
@@ -1694,7 +1723,17 @@ class _InnerPredictor:
         num_iteration: int,
         predict_type: int,
     ) -> Tuple[_LGBM_PredictSparseReturnType, int]:
-        ptr_indptr, type_ptr_indptr, __ = _c_int_array(csc.indptr)
+        num_columns = self.__get_num_sparse_columns(
+            data_num_columns=csc.shape[1],
+            start_iteration=start_iteration,
+            num_iteration=num_iteration,
+            predict_type=predict_type,
+        )
+        indptr = csc.indptr
+        if predict_type == _C_API_PREDICT_INTERACTIONS and csc.shape[0] * num_columns > _MAX_INT32:
+            # the output uses the integer type of the input's indptr, and might have too many values for int32
+            indptr = indptr.astype(np.int64)
+        ptr_indptr, type_ptr_indptr, __ = _c_int_array(indptr)
         ptr_data, type_ptr_data, _ = _c_float_array(csc.data)
         csc_indices = csc.indices.astype(np.int32, copy=False)
         matrix_type = _C_API_MATRIX_TYPE_CSC
@@ -1734,6 +1773,7 @@ class _InnerPredictor:
         )
         matrices = self.__create_sparse_native(
             cs=csc,
+            num_columns=num_columns,
             out_shape=out_shape,
             out_ptr_indptr=out_ptr_indptr,
             out_ptr_indices=out_ptr_indices,
@@ -1761,7 +1801,7 @@ class _InnerPredictor:
                 num_iteration=num_iteration,
                 predict_type=predict_type,
             )
-        if predict_type == _C_API_PREDICT_CONTRIB:
+        if predict_type in (_C_API_PREDICT_CONTRIB, _C_API_PREDICT_INTERACTIONS):
             return self.__inner_predict_sparse_csc(
                 csc=csc,
                 start_iteration=start_iteration,
@@ -5050,6 +5090,7 @@ class Booster:
         result : numpy array, scipy.sparse or list of scipy.sparse
             Prediction result.
             Can be sparse or a list of sparse objects (each element represents predictions for one class) for feature contributions (when ``pred_contrib=True``).
+            For sparse data, SHAP interactions (``pred_interactions=True``) are returned as a sparse matrix with one row per sample.
         """  # noqa: DOC105
         predictor = _InnerPredictor.from_booster(
             booster=self,

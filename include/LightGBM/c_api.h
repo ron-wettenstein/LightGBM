@@ -1092,10 +1092,13 @@ LIGHTGBM_C_EXPORT int LGBM_BoosterPredictForCSR(BoosterHandle handle,
                                                 double* out_result);
 
 /*!
- * \brief Make sparse prediction for a new dataset in CSR or CSC format. Currently only used for feature contributions.
+ * \brief Make sparse prediction for a new dataset in CSR or CSC format.
+ *        Currently only used for feature contributions and SHAP interaction values.
  * \note
  * The outputs are pre-allocated, as they can vary for each invocation, but the shape should be the same:
  *   - for feature contributions, the shape of sparse matrix will be ``num_class * num_data * (num_feature + 1)``.
+ *   - for SHAP interaction values, there is a single sparse matrix with ``num_data`` rows and
+ *     ``num_class * (num_feature + 1) * (num_feature + 1)`` columns. Each row holds the flattened matrices of all classes.
  * The output indptr_type for the sparse matrix will be the same as the given input indptr_type.
  * Call ``LGBM_BoosterFreePredictSparse`` to deallocate resources.
  * \param handle Handle of booster
@@ -1107,8 +1110,9 @@ LIGHTGBM_C_EXPORT int LGBM_BoosterPredictForCSR(BoosterHandle handle,
  * \param nindptr Number of entries in ``indptr``
  * \param nelem Number of nonzero elements in the matrix
  * \param num_col_or_row Number of columns for CSR or number of rows for CSC
- * \param predict_type What should be predicted, only feature contributions supported currently
+ * \param predict_type What should be predicted, only feature contributions and SHAP interaction values supported currently
  *   - ``C_API_PREDICT_CONTRIB``: feature contributions (SHAP values)
+ *   - ``C_API_PREDICT_INTERACTIONS``: SHAP interaction values
  * \param start_iteration Start index of the iteration to predict
  * \param num_iteration Number of iterations for prediction, <= 0 means no limit
  * \param parameter Other parameters for prediction, e.g. early stopping for prediction
